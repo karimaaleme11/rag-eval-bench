@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     )
 
     health_check_timeout_s: float = Field(default=2.0, gt=0.0, le=10.0)
+    max_upload_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
 
     # Retrieval, embeddings & caching
     embedding_dim: int = Field(default=384, ge=1)

@@ -16,6 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 from redis.asyncio import Redis
 
+from rag_eval_bench.api.routes_eval import router as eval_router
 from rag_eval_bench.api.routes_ingest import router as ingest_router
 from rag_eval_bench.api.routes_query import router as query_router
 from rag_eval_bench.core.config import Settings, get_settings
@@ -117,6 +118,7 @@ def create_app() -> FastAPI:
     )
     application.include_router(ingest_router)
     application.include_router(query_router)
+    application.include_router(eval_router)
 
     @application.middleware("http")
     async def request_id_middleware(

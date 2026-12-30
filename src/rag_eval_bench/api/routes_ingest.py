@@ -68,7 +68,13 @@ async def ingest_document(
     """Extract, deduplicate, embed, and persist a PDF, Markdown, or text document."""
     parsed_metadata = _parse_metadata(metadata)
     filename = file.filename or "untitled"
+    app_settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
     file_bytes = await file.read()
+    if len(file_bytes) > app_settings.max_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"File exceeds maximum allowed size of {app_settings.max_upload_bytes} bytes",
+        )
 
     try:
         cleaned_text = extract_and_clean_text(file_bytes, filename)
@@ -105,7 +111,6 @@ async def ingest_document(
             )
 
         chunks = chunk_text(cleaned_text)
-        app_settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
         provider = get_embedding_provider(app_settings)
         embeddings = await embed_texts(
             [chunk.text for chunk in chunks],
