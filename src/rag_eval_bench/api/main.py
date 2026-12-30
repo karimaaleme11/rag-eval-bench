@@ -6,7 +6,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
@@ -16,6 +16,7 @@ from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 from redis.asyncio import Redis
 
+from rag_eval_bench.api.routes_ingest import router as ingest_router
 from rag_eval_bench.core.config import Settings, get_settings
 from rag_eval_bench.core.logging import configure_logging, request_id_ctx
 
@@ -75,7 +76,7 @@ async def _check_redis(client: Redis, timeout_s: float) -> ComponentHealth:
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Initialize and tear down database and Redis clients."""
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         lifespan=lifespan,
     )
+    application.include_router(ingest_router)
 
     @application.middleware("http")
     async def request_id_middleware(
