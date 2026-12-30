@@ -33,6 +33,8 @@ An open-source **Automated RAG Regression Testing, Hybrid Retrieval & Benchmarki
 
 ### 1. Local Installation & Test Suite
 
+Requires Python 3.11+ (CI and Docker run Python 3.12).
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate

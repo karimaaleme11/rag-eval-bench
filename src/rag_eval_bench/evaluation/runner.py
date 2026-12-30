@@ -12,7 +12,6 @@ import yaml
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel, Field
 
-from rag_eval_bench.api.routes_query import generate_grounded_answer
 from rag_eval_bench.core.config import Settings
 from rag_eval_bench.db.repository import (
     EvalResultInput,
@@ -29,6 +28,7 @@ from rag_eval_bench.evaluation.metrics import (
 )
 from rag_eval_bench.retrieval.cache import RetrievedChunk
 from rag_eval_bench.retrieval.embeddings import EmbeddingProvider, embed_texts
+from rag_eval_bench.retrieval.generator import generate_grounded_answer
 from rag_eval_bench.retrieval.hybrid import hybrid_search
 
 
