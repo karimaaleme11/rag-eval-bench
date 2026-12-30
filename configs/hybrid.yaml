@@ -1,0 +1,8 @@
+name: hybrid_rrf
+mode: hybrid
+top_k: 5
+rrf_k: 60
+min_recall_at_k: 0.70
+min_mrr: 0.50
+min_faithfulness: 0.80
+max_p95_ms: 250.0
