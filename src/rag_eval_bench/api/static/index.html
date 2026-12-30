@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>rag-eval-bench — Evaluation Workbench</title>
+  <link rel="stylesheet" href="/ui/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Status Strip -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">◈</span>
+        <div>
+          <h1 class="brand-title">rag-eval-bench</h1>
+          <p class="brand-sub">Hybrid Retrieval, Grounded Q&amp;A &amp; CI Regression Workbench</p>
+        </div>
+      </div>
+
+      <div class="health-strip" id="health-strip">
+        <div class="health-pill" id="pill-api">
+          <span class="dot dot-muted"></span>
+          <span class="pill-label">API</span>
+          <span class="pill-val tabular">—</span>
+        </div>
+        <div class="health-pill" id="pill-postgres">
+          <span class="dot dot-muted"></span>
+          <span class="pill-label">pgvector</span>
+          <span class="pill-val tabular">—</span>
+        </div>
+        <div class="health-pill" id="pill-redis">
+          <span class="dot dot-muted"></span>
+          <span class="pill-label">Redis</span>
+          <span class="pill-val tabular">—</span>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh-health" title="Refresh health">
+          ↻ Refresh
+        </button>
+        <a href="/docs" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">OpenAPI ↗</a>
+      </div>
+    </header>
+
+    <!-- Workspace Tabs -->
+    <nav class="tabs" role="tablist" aria-label="Workbench workspaces">
+      <button type="button" class="tab active" data-tab="ingest" role="tab" aria-selected="true">
+        01 · Ingest Studio
+      </button>
+      <button type="button" class="tab" data-tab="query" role="tab" aria-selected="false">
+        02 · Grounded Query &amp; Cache Lab
+      </button>
+      <button type="button" class="tab" data-tab="evaluate" role="tab" aria-selected="false">
+        03 · Eval &amp; Gate Inspector
+      </button>
+    </nav>
+
+    <main class="workspace">
+      <!-- 01. Ingest Studio -->
+      <section class="panel-grid active" id="panel-ingest">
+        <div class="card">
+          <div class="card-header">
+            <h2>Document Upload &amp; Deduplication</h2>
+            <span class="tag">.txt · .md · .pdf</span>
+          </div>
+          <form id="ingest-form" class="stack">
+            <div class="dropzone" id="dropzone" tabindex="0">
+              <input type="file" id="ingest-file" accept=".txt,.md,.pdf" hidden />
+              <div class="dropzone-icon">⇪</div>
+              <p class="dropzone-title" id="dropzone-label">
+                Drop a <code>.txt</code>, <code>.md</code>, or <code>.pdf</code> file here, or click to browse
+              </p>
+              <p class="dropzone-hint">SHA-256 normalized text deduplication · sentence-aware chunking</p>
+            </div>
+
+            <label class="field">
+              <span>Optional Metadata (JSON object)</span>
+              <textarea id="ingest-metadata" rows="3" placeholder='{"source": "docs", "corpus": "fastapi"}'></textarea>
+            </label>
+
+            <div class="actions">
+              <button type="submit" class="btn btn-primary" id="btn-ingest">Ingest Document</button>
+              <button type="button" class="btn btn-ghost" id="btn-ingest-clear">Clear</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Ingestion Result</h2>
+            <button type="button" class="btn btn-ghost btn-xs hidden" id="toggle-ingest-json">{ } Raw JSON</button>
+          </div>
+
+          <div id="ingest-empty" class="empty-state">
+            No document ingested in this session yet. Upload a file to inspect its SHA-256 hash, chunk count, and deduplication status.
+          </div>
+
+          <div id="ingest-skeleton" class="skeleton-block hidden">
+            <div class="skeleton-line w-60"></div>
+            <div class="skeleton-line w-90"></div>
+            <div class="skeleton-line w-40"></div>
+          </div>
+
+          <div id="ingest-error" class="alert alert-error hidden"></div>
+
+          <div id="ingest-result" class="stack hidden">
+            <div class="badge-row">
+              <span class="status-badge" id="ingest-dedup-badge">—</span>
+              <span class="mono-pill tabular" id="ingest-chunk-count">0 chunks</span>
+            </div>
+
+            <div class="kv-list">
+              <div class="kv-item">
+                <span class="kv-key">document_id</span>
+                <div class="kv-val-wrap">
+                  <code class="mono" id="ingest-doc-id">—</code>
+                  <button type="button" class="btn-copy" data-copy-target="ingest-doc-id">Copy</button>
+                </div>
+              </div>
+              <div class="kv-item">
+                <span class="kv-key">filename</span>
+                <code class="mono" id="ingest-filename">—</code>
+              </div>
+              <div class="kv-item">
+                <span class="kv-key">content_hash (SHA-256)</span>
+                <div class="kv-val-wrap">
+                  <code class="mono truncate" id="ingest-hash">—</code>
+                  <button type="button" class="btn-copy" data-copy-target="ingest-hash">Copy</button>
+                </div>
+              </div>
+            </div>
+
+            <pre class="json-drawer hidden" id="ingest-json"></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 02. Grounded Query & Cache Lab -->
+      <section class="panel-grid" id="panel-query">
+        <div class="card full-span">
+          <form id="query-form" class="query-bar">
+            <label class="field grow">
+              <span>Question (Hybrid Vector + PostgreSQL Full-Text RRF)</span>
+              <input type="text" id="query-input" placeholder="e.g. What index does pgvector use?" required />
+            </label>
+            <label class="field compact">
+              <span>top_k</span>
+              <input type="number" id="query-topk" value="5" min="1" max="50" class="tabular" />
+            </label>
+            <label class="field compact">
+              <span>rrf_k</span>
+              <input type="number" id="query-rrfk" value="60" min="1" max="200" class="tabular" />
+            </label>
+            <button type="submit" class="btn btn-primary" id="btn-query">Run Query</button>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Grounded Answer &amp; Citations</h2>
+            <button type="button" class="btn btn-ghost btn-xs hidden" id="toggle-query-json">{ } Raw JSON</button>
+          </div>
+
+          <div id="query-empty" class="empty-state">
+            Ask a question against ingested documents. Inline <code>[chunk_id]</code> citations are enforced, or <code>INSUFFICIENT_CONTEXT</code> is returned when evidence is missing.
+          </div>
+
+          <div id="query-skeleton" class="skeleton-block hidden">
+            <div class="skeleton-line w-90"></div>
+            <div class="skeleton-line w-80"></div>
+            <div class="skeleton-line w-50"></div>
+          </div>
+
+          <div id="query-error" class="alert alert-error hidden"></div>
+
+          <div id="query-answer-wrap" class="stack hidden">
+            <div class="answer-box" id="query-answer"></div>
+            <div class="cited-bar">
+              <span class="kv-key">Cited Chunks:</span>
+              <div id="query-cited-pills" class="pill-group"></div>
+            </div>
+            <pre class="json-drawer hidden" id="query-json"></pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Cache &amp; Latency Telemetry</h2>
+            <span class="status-badge hidden" id="query-cache-badge">—</span>
+          </div>
+
+          <div id="telemetry-empty" class="empty-state">
+            Run the same query twice to observe <code>CACHE MISS</code> vs. <code>CACHE HIT</code> retrieval latency.
+          </div>
+
+          <div id="telemetry-wrap" class="stack hidden">
+            <div class="metric-row-3">
+              <div class="metric-tile">
+                <span class="metric-label">retrieval_ms</span>
+                <span class="metric-value tabular" id="tel-retrieval">—</span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">generation_ms</span>
+                <span class="metric-value tabular" id="tel-generation">—</span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">total_ms</span>
+                <span class="metric-value tabular" id="tel-total">—</span>
+              </div>
+            </div>
+
+            <div class="scores-section">
+              <span class="kv-key">RRF Similarity Scores</span>
+              <div id="query-scores-list" class="scores-list"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 03. Eval & Gate Inspector -->
+      <section class="panel-grid" id="panel-evaluate">
+        <div class="card">
+          <div class="card-header">
+            <h2>Evaluation &amp; A/B Gate Config</h2>
+            <button type="button" class="btn btn-ghost btn-xs" id="btn-load-sample-eval">Load Sample Dataset</button>
+          </div>
+
+          <form id="eval-form" class="stack">
+            <label class="field">
+              <span>Golden Dataset (JSON array of <code>{question, ground_truth_ids}</code>)</span>
+              <textarea id="eval-dataset" rows="6" placeholder='[{"question": "What index does pgvector use?", "ground_truth_ids": ["chunk-id"]}]'></textarea>
+            </label>
+
+            <div class="form-grid-3">
+              <label class="field">
+                <span>Candidate Mode</span>
+                <select id="eval-mode">
+                  <option value="hybrid" selected>hybrid (RRF)</option>
+                  <option value="vector">vector</option>
+                  <option value="keyword">keyword</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>top_k</span>
+                <input type="number" id="eval-topk" value="5" min="1" max="50" class="tabular" />
+              </label>
+              <label class="field">
+                <span>min_recall_at_k</span>
+                <input type="number" id="eval-min-recall" value="0.0" min="0" max="1" step="0.05" class="tabular" />
+              </label>
+              <label class="field">
+                <span>min_mrr</span>
+                <input type="number" id="eval-min-mrr" value="0.0" min="0" max="1" step="0.05" class="tabular" />
+              </label>
+              <label class="field">
+                <span>min_faithfulness</span>
+                <input type="number" id="eval-min-faith" value="0.0" min="0" max="1" step="0.05" class="tabular" />
+              </label>
+              <label class="field">
+                <span>Compare Baseline</span>
+                <select id="eval-baseline">
+                  <option value="">None (single run)</option>
+                  <option value="vector" selected>vector (A/B)</option>
+                  <option value="keyword">keyword (A/B)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="actions">
+              <button type="submit" class="btn btn-primary" id="btn-eval">Run Evaluation Gate</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Gate Verdict &amp; Metrics</h2>
+            <button type="button" class="btn btn-ghost btn-xs hidden" id="toggle-eval-json">{ } Raw JSON</button>
+          </div>
+
+          <div id="eval-empty" class="empty-state">
+            No evaluation run executed yet. Submit a dataset to measure Recall@K, MRR, NDCG@K, Faithfulness, and p95 latency against CI thresholds.
+          </div>
+
+          <div id="eval-skeleton" class="skeleton-block hidden">
+            <div class="skeleton-line w-60"></div>
+            <div class="skeleton-line w-90"></div>
+            <div class="skeleton-line w-70"></div>
+          </div>
+
+          <div id="eval-error" class="alert alert-error hidden"></div>
+
+          <div id="eval-result" class="stack hidden">
+            <div class="gate-banner" id="eval-gate-banner">—</div>
+            <ul class="failure-list hidden" id="eval-failures"></ul>
+
+            <div class="metric-grid-5">
+              <div class="metric-tile">
+                <span class="metric-label">Recall@K</span>
+                <span class="metric-value tabular" id="ev-recall">—</span>
+                <span class="metric-delta tabular" id="ev-recall-delta"></span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">MRR</span>
+                <span class="metric-value tabular" id="ev-mrr">—</span>
+                <span class="metric-delta tabular" id="ev-mrr-delta"></span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">NDCG@K</span>
+                <span class="metric-value tabular" id="ev-ndcg">—</span>
+                <span class="metric-delta tabular" id="ev-ndcg-delta"></span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">Faithfulness</span>
+                <span class="metric-value tabular" id="ev-faith">—</span>
+                <span class="metric-delta tabular" id="ev-faith-delta"></span>
+              </div>
+              <div class="metric-tile">
+                <span class="metric-label">p95 Latency</span>
+                <span class="metric-value tabular" id="ev-p95">—</span>
+                <span class="metric-delta tabular" id="ev-p95-delta"></span>
+              </div>
+            </div>
+
+            <pre class="json-drawer hidden" id="eval-json"></pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/ui/static/app.js"></script>
+</body>
+</html>

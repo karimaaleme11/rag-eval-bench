@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from psycopg_pool import AsyncConnectionPool
 from pydantic import BaseModel
 from redis.asyncio import Redis
@@ -19,6 +20,8 @@ from redis.asyncio import Redis
 from rag_eval_bench.api.routes_eval import router as eval_router
 from rag_eval_bench.api.routes_ingest import router as ingest_router
 from rag_eval_bench.api.routes_query import router as query_router
+from rag_eval_bench.api.routes_ui import STATIC_DIR
+from rag_eval_bench.api.routes_ui import router as ui_router
 from rag_eval_bench.core.config import Settings, get_settings
 from rag_eval_bench.core.logging import configure_logging, request_id_ctx
 from rag_eval_bench.db.pool import close_db_pool, create_db_pool, open_db_pool
@@ -119,6 +122,8 @@ def create_app() -> FastAPI:
     application.include_router(ingest_router)
     application.include_router(query_router)
     application.include_router(eval_router)
+    application.include_router(ui_router)
+    application.mount("/ui/static", StaticFiles(directory=STATIC_DIR), name="ui-static")
 
     @application.middleware("http")
     async def request_id_middleware(

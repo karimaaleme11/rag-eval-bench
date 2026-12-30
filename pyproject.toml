@@ -38,7 +38,7 @@ rag-eval-bench = "rag_eval_bench.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-rag_eval_bench = ["db/*.sql"]
+rag_eval_bench = ["db/*.sql", "api/static/*"]
 
 [tool.ruff]
 target-version = "py311"

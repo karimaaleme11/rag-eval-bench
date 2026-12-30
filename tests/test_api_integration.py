@@ -201,3 +201,23 @@ def test_evaluate_endpoint_single_and_ab(client: TestClient) -> None:
     data = resp.json()
     assert data["summary"]["passed_gate"] is True
     assert data["ab_comparison"]["passed_gate"] is True
+
+
+def test_ui_workbench_and_docs_routes(client: TestClient) -> None:
+    ui_resp = client.get("/ui")
+    assert ui_resp.status_code == 200
+    assert "text/html" in ui_resp.headers["content-type"]
+    assert "rag-eval-bench" in ui_resp.text
+
+    css_resp = client.get("/ui/static/styles.css")
+    assert css_resp.status_code == 200
+
+    js_resp = client.get("/ui/static/app.js")
+    assert js_resp.status_code == 200
+
+    docs_resp = client.get("/docs")
+    assert docs_resp.status_code == 200
+
+    root_resp = client.get("/", follow_redirects=False)
+    assert root_resp.status_code in (302, 307)
+    assert root_resp.headers["location"] == "/ui"
