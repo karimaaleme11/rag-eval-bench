@@ -1,17 +1,19 @@
-"""Document ingestion API endpoint with SHA-256 idempotent deduplication."""
+"""Document ingestion API endpoint backed by PostgreSQL and Redis cache invalidation."""
 
 from __future__ import annotations
 
 import json
-import uuid
-from dataclasses import dataclass
+import logging
 from typing import Annotated, Any
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile, status
+from psycopg import OperationalError
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 from pydantic import BaseModel
 
+from rag_eval_bench.core.config import Settings, get_settings
+from rag_eval_bench.db.repository import get_document_by_hash, ingest_document_transactional
 from rag_eval_bench.ingestion import (
-    ChunkRecord,
     CorruptedDocumentError,
     EmptyDocumentError,
     UnsupportedFileTypeError,
@@ -19,19 +21,12 @@ from rag_eval_bench.ingestion import (
     compute_content_hash,
     extract_and_clean_text,
 )
+from rag_eval_bench.retrieval.cache import RedisCache
+from rag_eval_bench.retrieval.embeddings import embed_texts, get_embedding_provider
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
-
-
-@dataclass(frozen=True, slots=True)
-class StoredDocument:
-    """In-memory ingested document record (replaced by PostgreSQL in Milestone 3)."""
-
-    document_id: str
-    filename: str
-    content_hash: str
-    chunks: tuple[ChunkRecord, ...]
-    metadata: dict[str, Any]
 
 
 class IngestResponse(BaseModel):
@@ -43,17 +38,6 @@ class IngestResponse(BaseModel):
     chunk_count: int
     deduplicated: bool
     metadata: dict[str, Any]
-
-
-def _get_registry(request: Request) -> dict[str, StoredDocument]:
-    """Return the app-scoped content-hash registry, initializing lazily if needed."""
-    registry: dict[str, StoredDocument] | None = getattr(
-        request.app.state, "ingest_registry", None
-    )
-    if registry is None:
-        registry = {}
-        request.app.state.ingest_registry = registry
-    return registry
 
 
 def _parse_metadata(raw_metadata: str | None) -> dict[str, Any]:
@@ -81,7 +65,7 @@ async def ingest_document(
     file: Annotated[UploadFile, File(...)],
     metadata: Annotated[str | None, Form()] = None,
 ) -> IngestResponse:
-    """Extract, deduplicate, and chunk an uploaded PDF, Markdown, or text document."""
+    """Extract, deduplicate, embed, and persist a PDF, Markdown, or text document."""
     parsed_metadata = _parse_metadata(metadata)
     filename = file.filename or "untitled"
     file_bytes = await file.read()
@@ -100,35 +84,63 @@ async def ingest_document(
         ) from exc
 
     content_hash = compute_content_hash(cleaned_text)
-    registry = _get_registry(request)
-
-    existing = registry.get(content_hash)
-    if existing is not None:
-        return IngestResponse(
-            document_id=existing.document_id,
-            filename=existing.filename,
-            content_hash=existing.content_hash,
-            chunk_count=len(existing.chunks),
-            deduplicated=True,
-            metadata=existing.metadata,
+    db_pool: AsyncConnectionPool[Any] | None = getattr(request.app.state, "db_pool", None)
+    if db_pool is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database connection pool is not initialized",
         )
 
-    chunks = chunk_text(cleaned_text)
-    document_id = str(uuid.uuid4())
-    stored = StoredDocument(
-        document_id=document_id,
-        filename=filename,
-        content_hash=content_hash,
-        chunks=tuple(chunks),
-        metadata=parsed_metadata,
-    )
-    registry[content_hash] = stored
+    try:
+        existing = await get_document_by_hash(db_pool, content_hash)
+        if existing is not None:
+            existing_id, existing_count = existing
+            return IngestResponse(
+                document_id=str(existing_id),
+                filename=filename,
+                content_hash=content_hash,
+                chunk_count=existing_count,
+                deduplicated=True,
+                metadata=parsed_metadata,
+            )
+
+        chunks = chunk_text(cleaned_text)
+        app_settings: Settings = getattr(request.app.state, "settings", None) or get_settings()
+        provider = get_embedding_provider(app_settings)
+        embeddings = await embed_texts(
+            [chunk.text for chunk in chunks],
+            provider=provider,
+            batch_size=app_settings.embedding_batch_size,
+        )
+
+        doc_id, chunk_count, deduplicated = await ingest_document_transactional(
+            db_pool,
+            filename=filename,
+            content_hash=content_hash,
+            chunks=chunks,
+            embeddings=embeddings,
+            metadata=parsed_metadata,
+        )
+    except (OperationalError, PoolTimeout) as exc:
+        logger.error(
+            "Database unavailable during document ingest",
+            extra={"error": str(exc) or type(exc).__name__},
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="PostgreSQL database is unavailable",
+        ) from exc
+
+    if not deduplicated:
+        cache: RedisCache | None = getattr(request.app.state, "cache", None)
+        if cache is not None:
+            await cache.invalidate_all()
 
     return IngestResponse(
-        document_id=document_id,
+        document_id=str(doc_id),
         filename=filename,
         content_hash=content_hash,
-        chunk_count=len(chunks),
-        deduplicated=False,
+        chunk_count=chunk_count,
+        deduplicated=deduplicated,
         metadata=parsed_metadata,
     )

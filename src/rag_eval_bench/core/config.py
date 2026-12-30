@@ -32,6 +32,19 @@ class Settings(BaseSettings):
 
     health_check_timeout_s: float = Field(default=2.0, gt=0.0, le=10.0)
 
+    # Retrieval, embeddings & caching
+    embedding_dim: int = Field(default=384, ge=1)
+    embedding_batch_size: int = Field(default=32, ge=1, le=512)
+    embedding_api_url: str | None = None
+    embedding_api_key: str | None = None
+    embedding_model: str = "text-embedding-3-small"
+    cache_ttl_seconds: int = Field(default=300, ge=0)
+
+    # Grounded Q&A generation
+    llm_api_url: str | None = None
+    llm_api_key: str | None = None
+    llm_model: str = "gpt-4o-mini"
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

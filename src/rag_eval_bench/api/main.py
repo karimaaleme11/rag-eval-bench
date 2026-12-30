@@ -17,8 +17,11 @@ from pydantic import BaseModel
 from redis.asyncio import Redis
 
 from rag_eval_bench.api.routes_ingest import router as ingest_router
+from rag_eval_bench.api.routes_query import router as query_router
 from rag_eval_bench.core.config import Settings, get_settings
 from rag_eval_bench.core.logging import configure_logging, request_id_ctx
+from rag_eval_bench.db.pool import close_db_pool, create_db_pool, open_db_pool
+from rag_eval_bench.retrieval.cache import RedisCache
 
 logger = logging.getLogger(__name__)
 
@@ -81,29 +84,26 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     settings = get_settings()
     configure_logging(settings.log_level)
 
-    db_pool: AsyncConnectionPool[Any] = AsyncConnectionPool(
-        conninfo=str(settings.database_url),
-        min_size=1,
-        max_size=10,
-        open=False,
-    )
-    await db_pool.open(wait=False)
+    db_pool = create_db_pool(str(settings.database_url), min_size=1, max_size=10)
+    await open_db_pool(db_pool, init_tables=True)
 
     redis_client: Redis = Redis.from_url(
         str(settings.redis_url),
         decode_responses=True,
     )
+    cache = RedisCache(redis_client, ttl_seconds=settings.cache_ttl_seconds)
 
     app.state.settings = settings
     app.state.db_pool = db_pool
     app.state.redis_client = redis_client
+    app.state.cache = cache
 
     logger.info("Application startup complete", extra={"environment": settings.environment})
     try:
         yield
     finally:
         await redis_client.aclose()
-        await db_pool.close()
+        await close_db_pool(db_pool)
         logger.info("Application shutdown complete")
 
 
@@ -116,6 +116,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     application.include_router(ingest_router)
+    application.include_router(query_router)
 
     @application.middleware("http")
     async def request_id_middleware(
